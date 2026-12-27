@@ -1,6 +1,10 @@
 # Changelog
 
-## 2026-10-30 version:0.3.1
+## 2026-12-27 version:0.3.1
+
+- pending: 通过原生 Note 开放工作流并用节点标题声明参数，list_workflows 展示公开名称、描述及参数类型，run_workflow 接收 workflow 和 parameters。移除节点白名单、标签推断及分类地址参数。
+- pending: 先建立独立 WebSocket 再提交唯一 SaveImageWebsocket 输出目标，同步内联返回最终 PNG。执行超时由 MCP_EXECUTION_TIMEOUT 设置，默认 600 秒。移除 get_image、磁盘取图、图片缓存和历史轮询。
+- pending: 修正子图 Reroute 虚拟控件造成的开关错位，按工作流种子模式生成随机值。通过 MCP 生命周期管理连接池，并发读取工作流，下载参考图时按流限制大小，更新接入文档与离线测试。
 
 - 858899b: 新增项目 AGENTS.md、架构文档及开发部署文档，明确代码结构、模块职责与运维入口。
 

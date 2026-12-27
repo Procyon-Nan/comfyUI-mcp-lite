@@ -22,23 +22,20 @@ comfyUI-mcp-lite/
 │       ├── server.py                  # ASGI 应用装配、MCP 注册与 Uvicorn 启动
 │       ├── config.py                  # 环境变量读取、令牌与端口校验
 │       ├── auth.py                    # HTTP Bearer 鉴权中间件
-│       ├── tools.py                   # 工作流列表、运行与取图三个 MCP 工具
-│       ├── comfy.py                   # ComfyUI REST 客户端与历史结果解析
-│       ├── converter.py               # UI → API 工作流转换与 object_info 缓存
-│       ├── discover.py                # 可填字段发现、标签推断与列表过滤
+│       ├── tools.py                   # 列出工作流与同步生图两个 MCP 工具
+│       ├── comfy.py                   # ComfyUI REST 客户端与节点定义缓存
+│       ├── converter.py               # UI → API 转换、子图控件和种子处理
+│       ├── workflow.py                # Note 声明、参数标记、名称筛选和输入绑定
 │       ├── images.py                  # 参考图 data URL 解析、HTTP 下载与上传
-│       ├── progress.py                # WS 事件与 PNG 收集、历史轮询及超时收尾
-│       └── image_cache.py             # 按任务 ID 存储 WS 图片的进程内 LRU 缓存
+│       └── progress.py                # WS 建连、任务提交和最终 PNG 收集
 ├── tests/
 │   ├── conftest.py                    # 真实工作流与节点信息夹具加载
 │   ├── fake_comfy.py                  # 用于离线测试的 ComfyUI HTTP/WS 服务
 │   ├── test_auth.py                   # Bearer 鉴权与非 HTTP scope 透传
 │   ├── test_config.py                 # 配置默认值、覆盖与非法输入
-│   ├── test_convert_discover.py        # 工作流转换、字段发现与标签规则
-│   ├── test_service.py                # MCP HTTP 调用、运行、参考图与双源取图
-│   ├── test_headers_filter.py         # X-Comfy-Workflows 过滤与协议行为
-│   ├── test_ws_images.py              # WS 帧解析、收集上限与图片缓存
-│   ├── test_client_id_isolation.py     # 调用级 client_id 与并发图片隔离
+│   ├── test_workflow.py               # 参数声明与工作流转换
+│   ├── test_service.py                # 工具协议、列表过滤、参考图和并发隔离
+│   ├── test_ws_images.py              # 帧解析、连接失败、超时与中断
 │   └── fixtures/
 │       ├── simple.ui.json             # 从实际 ComfyUI 导出的 UI 工作流
 │       └── object_info.json           # 对应节点 schema 快照
@@ -69,14 +66,13 @@ comfyUI-mcp-lite/
 | 了解模块边界、执行流程、字段规则与图片生命周期 | [项目架构](doc/architecture.md) |
 | 准备环境、选择验证方式、核对部署与存放临时文件 | [开发与部署](doc/development.md) |
 | 了解项目用途、安装与启动方式 | [README：快速开始](README.md#快速开始) |
-| 配置 ComfyUI 地址、HTTP 监听和 Bearer 令牌 | [README：环境变量](README.md#配置环境变量)、[配置实现](src/comfy_mcp_lite/config.py) |
-| 查看三个工具的参数、状态和图片返回约定 | [README：工具](README.md#工具)、[返回格式](README.md#返回格式说明)、[工具实现](src/comfy_mcp_lite/tools.py) |
+| 配置 ComfyUI 地址、HTTP 监听、执行超时和 Bearer 令牌 | [README：环境变量](README.md#环境变量)、[配置实现](src/comfy_mcp_lite/config.py) |
+| 查看两个工具的输入与图片返回约定 | [README：工具](README.md#工具)、[工具实现](src/comfy_mcp_lite/tools.py) |
 | 接入 MCP 客户端、按请求头筛选工作流 | [客户端接入](README.md#客户端接入)、[工作流过滤](README.md#按客户端过滤工作流) |
-| 理解 UI/API 转换、节点信息缓存与字段白名单 | [工作流格式](README.md#工作流格式说明)、[转换实现](src/comfy_mcp_lite/converter.py)、[字段发现](src/comfy_mcp_lite/discover.py) |
-| 修改执行等待、WS 取图和缓存 | [等待与帧收集](src/comfy_mcp_lite/progress.py)、[图片缓存](src/comfy_mcp_lite/image_cache.py)、[相关测试](tests/test_ws_images.py) |
-| 核对并发调用与图片隔离 | [并发隔离测试](tests/test_client_id_isolation.py)、[假 ComfyUI](tests/fake_comfy.py) |
-| 运行开发验证、排查协议行为 | [README：开发](README.md#开发)、[服务级测试](tests/test_service.py)、[项目配置](pyproject.toml) |
-| 部署 systemd 服务、处理迁移期端口冲突 | [README：部署](README.md#部署b-机)、[端口冲突](README.md#端口冲突迁移期)、[服务单元模板](deploy/comfy-mcp-lite.service) |
+| 理解工作流声明、参数标记和 UI 转换 | [标记示例](README.md#参数标记)、[转换实现](src/comfy_mcp_lite/converter.py)、[工作流实现](src/comfy_mcp_lite/workflow.py) |
+| 修改执行等待和 WS 取图 | [等待与帧收集](src/comfy_mcp_lite/progress.py)、[相关测试](tests/test_ws_images.py) |
+| 核对工具协议与并发图片隔离 | [服务级测试](tests/test_service.py)、[假 ComfyUI](tests/fake_comfy.py) |
+| 运行开发验证与部署 systemd 服务 | [开发与部署](doc/development.md)、[项目配置](pyproject.toml)、[服务单元模板](deploy/comfy-mcp-lite.service) |
 | 查阅版本和历史行为变更 | [CHANGELOG](CHANGELOG.md) |
 
 全项目适用的项目规则直接维护在本文件；仅适用于特定领域的说明与规范放入 `doc/`，按当前任务阅读对应文档。已有全局规范不在此重复。

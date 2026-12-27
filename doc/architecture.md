@@ -1,73 +1,29 @@
 # 项目架构
 
-## 服务职责
+## 服务边界
 
-comfy-mcp-lite 将已有 ComfyUI 工作流提供为远程 MCP 工具。ComfyUI 负责模型、GPU 执行、任务队列及磁盘产物；本服务负责鉴权、工作流转换、输入参数替换、执行等待和图片返回。
-
-工作流通过 ComfyUI 的 `/userdata` 接口读取，来源为其 `workflows/` 目录。仓库中的 `tests/fixtures/` 是测试数据，不是生产工作流目录。
-
-## 模块边界
+ComfyUI 负责模型、采样、队列和后处理。工作流作者在原生 Note 中声明名称和用途，通过节点标题开放参数。MCP 服务读取声明，提交本次调用的工作流并内联返回最终图片。
 
 | 模块 | 职责 |
 | --- | --- |
-| `server.py` | 创建 ComfyClient、注册 MCP 工具、装配 StreamableHTTP 与鉴权中间件，启动 Uvicorn |
-| `config.py` / `auth.py` | 读取环境配置、校验端口与令牌，对 HTTP 请求执行 Bearer 校验 |
-| `tools.py` | 编排 list_workflows、run_workflow、get_image，校验字段地址并构造 MCP 返回内容 |
-| `comfy.py` | 集中封装 ComfyUI REST 接口，解析历史错误及产物元数据 |
-| `converter.py` | 封装 comfy-cli 的 UI → API 转换，缓存 object_info 300 秒 |
-| `discover.py` | 纯函数实现字段发现、标签推断及工作流名称过滤 |
-| `images.py` | 解析参考图 data URL、下载 HTTP 图片并上传到 ComfyUI |
-| `progress.py` | 并发监听 WebSocket 和轮询历史记录，收集 PNG 帧并处理终态 |
-| `image_cache.py` | 以 prompt_id 为键缓存 WS 图片，按 LRU 淘汰 |
+| `server.py`、`config.py`、`auth.py` | HTTP 应用、环境变量、Bearer 鉴权与连接池生命周期 |
+| `tools.py` | 注册两个 MCP 工具并构造返回内容 |
+| `comfy.py` | ComfyUI REST 请求、节点定义缓存和提交错误解析 |
+| `converter.py` | UI 子图控件修正、种子随机化和 comfy-cli 转换 |
+| `workflow.py` | 读取声明、筛选名称、解析节点标题、绑定及填写参数 |
+| `images.py` | 解析、下载及上传参考图 |
+| `progress.py` | WS 会话、任务执行事件和最终 PNG 收集 |
 
-## 请求流程
+## 从声明到执行
 
-### 列出工作流
+1. 两个工具都通过 `/userdata` 并发读取 `workflows/` 中的 UI 工作流。Note 属于界面节点，必须在转换前提取。目录按公开名称查找，执行时重新读取，删除声明后立即停止开放。
+2. `list_workflows` 根据 `X-Comfy-Workflows` 筛选公开名称后再转换。`run_workflow` 只转换选中的工作流。两者共用 `/object_info`，缓存时间为 300 秒。
+3. comfy-cli 1.22.0 会将子图 Reroute 的虚拟控件计入实例值位置。转换前移除该标记，保留连线。执行时按实际控件顺序识别整数的 `randomize` 模式，调用方显式提供的种子最后写入。
+4. 从展开后节点的 `_meta.title` 解析参数声明。绑定直接指向本次 API prompt 的输入字段，拒绝覆盖已有连线。参考图上传后填入 ComfyUI 返回的文件名。
+5. 每次执行使用独立 `client_id`。收到 `/ws` 的初始状态后才提交 `/prompt`，通过 `partial_execution_targets` 指定唯一的 `SaveImageWebsocket` 输出。
+6. 按 `prompt_id` 关联执行事件。二进制帧自身没有节点 ID，按 `executing` 和 `progress` 事件识别当前节点，只收取目标节点的 PNG 帧。单帧上限为 32 MiB。
+7. 收到 `execution_success` 后按帧序返回 MCP 图片块。HTTP POST 使用 JSON 响应承载内联图片。超时、断连或执行错误结束本次调用并关闭 WS，部分帧随调用释放。
 
-1. 通过 `/userdata` 获取工作流路径。
-2. 根据请求头 `X-Comfy-Workflows` 过滤待展示名称。
-3. 读取工作流，UI 格式转换为 API 格式，API 格式直接使用。
-4. 从 API prompt 发现字段，返回各工作流的 prompts、numbers、images；空类别省略。
+## 图片生命周期
 
-过滤只影响列表展示，执行和取图接口不受该请求头限制。服务使用共享 Bearer 令牌，当前没有用户级任务归属校验。
-
-### 执行工作流
-
-1. 校验工作流名称，读取并转换工作流。
-2. 使用字段发现结果校验 `node_id.field` 地址，未知地址和跨类别地址报错。
-3. 将参考图下载或解码后上传到 ComfyUI，替换图片、提示词及数值输入；未填写字段保持原值。
-4. 为本次调用生成独立 `client_id`，提交 `/prompt`，再启动对应 WS 监听与历史轮询。
-5. 完成后优先返回捕获的 WS 图片并写入缓存；无 WS 图片时从历史记录读取元数据，通过 `/view` 获取磁盘图片。
-6. 返回首个文本块作为状态 JSON，图片以 MCP `ImageContent` 内联返回。
-
-### 查询图片
-
-`get_image` 不等待任务完成。它先检查进程内 WS 图片缓存，再查历史记录；没有历史记录时通过队列区分正在运行与不存在的任务。`index` 有效时返回指定图片，越界时返回全部图片。
-
-## 字段规则
-
-| 类别 | 支持的节点与字段 |
-| --- | --- |
-| prompts | `CLIPTextEncode.text` |
-| numbers | `EmptyLatentImage`、`EmptyFlux2LatentImage`、`LatentUpscale` 的 `width`、`height` |
-| images | `LoadImage.image` |
-
-标签优先采用用户自定义节点标题。提示词其次根据与 `KSampler` / `KSamplerAdvanced` 的直接连线判断正负语义；尺寸和参考图使用类型默认标签。未识别语义的提示词标签为 null，字段仍可填写。
-
-扩展节点时先核实实际节点 schema、转换结果及连线，复用现有发现、标签和校验逻辑。
-
-## 状态与图片生命周期
-
-- Converter 与 ImageCache 由工具注册闭包持有，属于当前服务进程。
-- 每次调用的 `client_id` 独立，提交和 WS 监听共用，避免并发连接相互顶替。
-- WS 收集器最多保留 16 帧，每帧不超过 32 MB；依据图片类型和 PNG 魔数筛选帧。
-- 图片缓存最多保留 32 个任务、总计 256 MB，超限按 LRU 淘汰，重启后失效。
-- 等待超时后监听任务被取消，run_workflow 返回 timeout，不缓存该次已收集的部分帧。仅 WS 输出且未缓存的图片无法通过后续磁盘查询补取；超时补取适用于具有可用磁盘产物的任务。
-- 当前实现先提交任务再连接 WS，连接建立前发出的图片帧无法由该监听捕获。改动执行生命周期时需关注此时序。
-- HTTP POST 使用 JSON 响应承载内联图片，配置位置为 `server.py` 的 `json_response=True`。
-
-## 测试入口
-
-离线服务测试使用 `tests/fake_comfy.py` 提供 HTTP/WS 接口。转换与字段发现见 `test_convert_discover.py`，工具协议见 `test_service.py`，WS 帧和缓存见 `test_ws_images.py`，并发隔离见 `test_client_id_isolation.py`。
-
-假服务的自动 WS 任务在监听接入后完成；该测试时序不覆盖真实服务在监听建立前完成任务的情况。
+MCP 不保存成图、不在调用结束后继续监听。参考图仍会上传至 ComfyUI 的输入目录。工作流作者负责检查自定义节点的写盘行为，调用端负责管理接收后的图片。
