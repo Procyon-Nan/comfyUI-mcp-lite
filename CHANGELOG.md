@@ -2,9 +2,9 @@
 
 ## 2026-12-28 version:0.3.2
 
-- 14a2fe2: 完成基于工作流原生 Note 和节点标题参数声明的 MCP 接口重构，按工作流公开语义化参数并隐藏 ComfyUI 内部执行细节。
-- 14a2fe2: 通过独立 WebSocket 监听唯一 SaveImageWebsocket 输出，直接内联返回最终 PNG，移除磁盘取图、图片缓存和旧 get_image 工具。
-- 14a2fe2: 支持 MOSS-Image、Anime LoRA 和 Anime Turbo 工作流接入，保留工作流自身的采样、LoRA 和负向提示词配置。
+- 490472f: 完成基于工作流原生 Note 和节点标题参数声明的 MCP 接口重构，按工作流公开语义化参数并隐藏 ComfyUI 内部执行细节。
+- 490472f: 通过独立 WebSocket 监听唯一 SaveImageWebsocket 输出，直接内联返回最终 PNG，移除磁盘取图、图片缓存和旧 get_image 工具。
+- 490472f: 支持 MOSS-Image、Anime LoRA 和 Anime Turbo 工作流接入，保留工作流自身的采样、LoRA 和负向提示词配置。
 
 ## 2026-12-27 version:0.3.1
 
